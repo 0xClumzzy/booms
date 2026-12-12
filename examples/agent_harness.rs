@@ -365,7 +365,7 @@ impl Widget for SettingsView {
 
     fn render(&self, area: Rect, grid: &mut Grid) {
         let title_style = Style::DEFAULT.fg(CYAN).mods(Modifiers::BOLD);
-        grid.set_str(area.x, area.y, "⚙  settings", title_style);
+        grid.set_str(area.x, area.y, "✳  settings", title_style);
 
         let items = [
             ("model: gpt-4", BLUE),

@@ -19,6 +19,29 @@ pub fn str_width(s: &str) -> usize {
     s.chars().map(|c| char_width(c) as usize).sum()
 }
 
+/// The longest prefix of `s` that fits in `width` display columns. When the
+/// string has to be clipped, the last column is an ellipsis `…`.
+pub fn truncate_width(s: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if str_width(s) <= width {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut w = 0usize;
+    for ch in s.chars() {
+        let cw = char_width(ch) as usize;
+        if w + cw > width - 1 {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out.push('…');
+    out
+}
+
 /// One cell of the grid: a character plus its [`Style`].
 ///
 /// Semi-transparent cells (opacity < 255) are pre-blended into solid colors
@@ -48,7 +71,7 @@ impl Cell {
 /// The grid holds an assumed *canvas* background color (default black) that
 /// semi-transparent cells are blended toward, producing crisp transparency
 /// on top of any dark terminal theme.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Grid {
     width: usize,
     height: usize,
@@ -57,6 +80,28 @@ pub struct Grid {
     /// The canvas background color semi-transparent cells blend toward.
     canvas_bg: Color,
     cells: Vec<Cell>,
+}
+
+impl Clone for Grid {
+    fn clone(&self) -> Grid {
+        Grid {
+            width: self.width,
+            height: self.height,
+            canvas_fg: self.canvas_fg,
+            canvas_bg: self.canvas_bg,
+            cells: self.cells.clone(),
+        }
+    }
+
+    /// Reuse the existing cell buffer when possible: the diff renderer
+    /// snapshots every frame, and this keeps that allocation-free.
+    fn clone_from(&mut self, source: &Grid) {
+        self.width = source.width;
+        self.height = source.height;
+        self.canvas_fg = source.canvas_fg;
+        self.canvas_bg = source.canvas_bg;
+        self.cells.clone_from(&source.cells);
+    }
 }
 
 impl Grid {
@@ -131,6 +176,10 @@ impl Grid {
     /// zero-width characters are skipped. Returns the next `x` after the
     /// last written character.
     pub fn set_str(&mut self, x: u16, y: u16, text: &str, style: Style) -> u16 {
+        if (y as usize) >= self.height {
+            return x;
+        }
+        let style = self.resolve_style(style);
         let mut x = x;
         for ch in text.chars() {
             let w = char_width(ch);
@@ -149,23 +198,26 @@ impl Grid {
         x
     }
 
-    /// Fill the rectangle with `ch` and `style`. Semi-transparent styles are
-    /// blended over the canvas before storing.
+    /// Fill the rectangle with `ch` and `style`, clipped to the grid.
+    /// Semi-transparent styles are blended over the canvas before storing.
     pub fn fill_rect(&mut self, area: Rect, ch: char, style: Style) {
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                self.set(x, y, ch, style);
-            }
+        let area = area.intersection(Rect::new(0, 0, self.width(), self.height()));
+        if area.is_empty() {
+            return;
+        }
+        let cell = Cell::new(ch, self.resolve_style(style));
+        let (x0, x1) = (area.x as usize, area.right() as usize);
+        for y in area.y as usize..area.bottom() as usize {
+            let start = y * self.width;
+            self.cells[start + x0..start + x1].fill(cell);
         }
     }
 
     /// Set every cell to blank with `style`. Semi-transparent styles are
     /// blended over the canvas before storing.
     pub fn clear(&mut self, style: Style) {
-        let resolved = self.resolve_style(style);
-        for cell in self.cells.iter_mut() {
-            *cell = Cell::new(' ', resolved);
-        }
+        let cell = Cell::new(' ', self.resolve_style(style));
+        self.cells.fill(cell);
     }
 
     /// The cells of row `y`; empty when out of bounds.
@@ -175,6 +227,59 @@ impl Grid {
             &self.cells[start..start + self.width]
         } else {
             &[]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_rect_clips_to_the_grid() {
+        let mut g = Grid::new(4, 3, Cell::blank());
+        g.fill_rect(Rect::new(2, 1, 10, 10), 'x', Style::DEFAULT);
+        assert_eq!(g.get(2, 1).ch, 'x');
+        assert_eq!(g.get(3, 2).ch, 'x');
+        assert_eq!(g.get(1, 1).ch, ' ');
+        assert_eq!(g.get(2, 0).ch, ' ');
+        // Fully out of bounds is a no-op.
+        g.fill_rect(Rect::new(20, 20, 3, 3), 'y', Style::DEFAULT);
+        assert_eq!(g.get(3, 2).ch, 'x');
+        assert_eq!(g.get(0, 0).ch, ' ');
+    }
+
+    #[test]
+    fn truncate_width_counts_display_columns() {
+        assert_eq!(truncate_width("hello", 10), "hello");
+        assert_eq!(truncate_width("hello", 5), "hello");
+        assert_eq!(truncate_width("hello", 4), "hel…");
+        assert_eq!(truncate_width("hello", 1), "…");
+        assert_eq!(truncate_width("hello", 0), "");
+        // Wide characters occupy two columns each.
+        assert_eq!(truncate_width("中中中", 5), "中中…");
+    }
+
+    #[test]
+    fn clone_from_matches_the_source() {
+        let mut a = Grid::new(3, 2, Cell::blank());
+        a.set(1, 1, 'x', Style::DEFAULT);
+        let mut b = Grid::new(1, 1, Cell::new('q', Style::DEFAULT));
+        b.clone_from(&a);
+        assert_eq!(b.width(), 3);
+        assert_eq!(b.height(), 2);
+        assert_eq!(b.get(1, 1).ch, 'x');
+        assert_eq!(b.get(0, 0).ch, ' ');
+    }
+
+    #[test]
+    fn clear_resets_every_cell() {
+        let mut g = Grid::new(3, 2, Cell::new('x', Style::DEFAULT));
+        g.clear(Style::DEFAULT);
+        for y in 0..2 {
+            for x in 0..3 {
+                assert_eq!(g.get(x, y), Cell::blank());
+            }
         }
     }
 }

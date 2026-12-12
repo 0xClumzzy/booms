@@ -9,7 +9,6 @@ readme = "README.md"
 keywords = ["tui", "terminal", "gui", "tui-framework", "ratatui", "animation", "widget"]
 categories = ["command-line-utilities", "gui", "rendering"]
 repository = "https://github.com/clumzzy/booms"
-homepage = "https://github.com/clumzzy/booms"
 documentation = "https://docs.rs/booms"
 # MSRV: 1.85 (declared in rust-version). Pinning to a specific version ensures
 # users know the minimum; update this and rust-version together when bumping.

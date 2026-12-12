@@ -9,6 +9,7 @@ use crate::grid::Grid;
 use crate::layout::{Constraint, Rect};
 use crate::style::{Color, Style};
 use crate::widgets::Widget;
+use crate::widgets::shading::shade;
 
 /// Grid size of the wave orb (square).
 const WAVE_SIZE: usize = 11;
@@ -65,20 +66,21 @@ impl Widget for WaveOrb {
         let phase2 = self.phase2.value();
         let pulse = self.pulse.value();
 
-        let cx = area.x + WAVE_SIZE as u16 / 2;
-        let cy = area.y + WAVE_SIZE as u16 / 2;
-        let half = WAVE_SIZE as u16 / 2;
+        // Center the fixed-size orb inside whatever area it was given.
+        let ox = area.x + area.width.saturating_sub(WAVE_SIZE as u16) / 2;
+        let oy = area.y + area.height.saturating_sub(WAVE_SIZE as u16) / 2;
 
         for dy in 0..WAVE_SIZE {
             for dx in 0..WAVE_SIZE {
-                let x = cx.saturating_sub(half) + dx as u16;
-                let y = cy.saturating_sub(half) + dy as u16;
+                let x = ox + dx as u16;
+                let y = oy + dy as u16;
                 if x >= area.right() || y >= area.bottom() {
                     continue;
                 }
 
                 let dx_f = dx as f32 - WAVE_CENTER;
-                let dy_f = dy as f32 - WAVE_CENTER;
+                // Squash vertically: terminal cells are twice as tall.
+                let dy_f = (dy as f32 - WAVE_CENTER) * 2.0;
                 let dist = (dx_f * dx_f + dy_f * dy_f).sqrt();
 
                 if dist == 0.0 {
@@ -97,35 +99,30 @@ impl Widget for WaveOrb {
 
                 let angle = dy_f.atan2(dx_f);
 
-                // Two interfering sine waves distort the ring radius.
-                let wave1 = (angle * 6.0 - phase * std::f32::consts::TAU * 2.0).sin() * 0.9;
-                let wave2 = (angle * 11.0 + phase2 * std::f32::consts::TAU * 3.0).cos() * 0.55;
-                let radius = 3.5 + wave1 + wave2;
-
-                // Ring band: cells near the distorted radius.
-                let band = (dist - radius).abs();
-                if band <= 0.75 {
-                    let ch = if band <= 0.25 {
-                        '●'
-                    } else if band <= 0.5 {
-                        '◍'
+                // Interfering radial and angular waves make a smooth,
+                // water-like field: concentric ripples distorted by drops.
+                let falloff = (1.0 - dist / 5.5).clamp(0.0, 1.0);
+                let wave = (dist * 2.2 - phase * std::f32::consts::TAU * 2.0 + angle * 4.0).sin()
+                    + (dist * 3.1 + phase2 * std::f32::consts::TAU * 3.0 - angle * 6.0).cos() * 0.6;
+                let level = ((wave * 0.45 + 0.5) * falloff).clamp(0.0, 1.0);
+                if level > 0.12 {
+                    // Color flows around the orb and breathes with the pulse.
+                    let k = (angle / std::f32::consts::TAU + 0.5 + pulse * 0.3).rem_euclid(1.0);
+                    let color = crate::theme::gradient(
+                        &[
+                            Color::Ansi(6),
+                            Color::Ansi(12),
+                            Color::Ansi(14),
+                            Color::Ansi(15),
+                        ],
+                        k,
+                    );
+                    let style = Style::DEFAULT.fg(color).mods(if level > 0.55 {
+                        crate::style::Modifiers::BOLD
                     } else {
-                        '○'
-                    };
-                    // Color pulses along the wave angle.
-                    let idx = ((pulse * 4.0 + angle * 0.5) as isize).rem_euclid(4) as usize;
-                    let color = match idx {
-                        0 => Color::Ansi(6),  // cyan
-                        1 => Color::Ansi(12), // blue
-                        2 => Color::Ansi(14), // bright yellow
-                        _ => Color::Ansi(15), // white
-                    };
-                    let style = if band <= 0.3 {
-                        Style::DEFAULT.fg(color).mods(crate::style::Modifiers::BOLD)
-                    } else {
-                        Style::DEFAULT.fg(color)
-                    };
-                    grid.set(x, y, ch, style);
+                        crate::style::Modifiers::NONE
+                    });
+                    grid.set(x, y, shade(level), style);
                 }
             }
         }

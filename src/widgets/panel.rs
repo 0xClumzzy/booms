@@ -274,7 +274,11 @@ impl Panel {
             TitlePosition::Bottom => (left_len, bottom_len),
             TitlePosition::Left => (0usize, left_len),
         };
-        let title_w = self.title.chars().count();
+        let title_w = self
+            .title
+            .chars()
+            .map(|c| char_width(c) as usize)
+            .sum::<usize>();
         let offset = match self.title_alignment {
             TitleAlignment::Left => 0,
             TitleAlignment::Center => edge_len.saturating_sub(title_w) / 2,
@@ -283,6 +287,10 @@ impl Panel {
         let mut idx = edge_start.saturating_add(offset) % path.len();
         for ch in self.title.chars() {
             if ch == ' ' {
+                // A space in the title opens a gap in the border so multi-word
+                // titles read naturally instead of showing the border glyph.
+                let (x, y) = path[idx];
+                grid.set(x, y, ' ', title_style);
                 idx = (idx + 1) % path.len();
                 continue;
             }
@@ -310,17 +318,21 @@ impl Panel {
         let width = inner.width as usize;
         let mut y = inner.y;
         for line in &self.content {
-            let pieces: Vec<String> = if self.wrap_content {
-                wrap_text(line, width)
-            } else {
-                vec![line.clone()]
-            };
-            for piece in pieces {
-                if y >= inner.bottom() {
-                    return;
+            for raw in line.split('\n') {
+                let pieces: Vec<String> = if raw.is_empty() {
+                    vec![String::new()]
+                } else if self.wrap_content {
+                    wrap_text(raw, width)
+                } else {
+                    vec![raw.to_string()]
+                };
+                for piece in pieces {
+                    if y >= inner.bottom() {
+                        return;
+                    }
+                    grid.set_str(inner.x, y, &piece, style);
+                    y += 1;
                 }
-                grid.set_str(inner.x, y, &piece, style);
-                y += 1;
             }
         }
     }

@@ -5,11 +5,21 @@ use crate::layout::{Constraint, Rect};
 use crate::style::Style;
 use crate::widgets::Widget;
 
+/// Horizontal alignment of wrapped text inside its area.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 /// A block of text, wrapped to the widget's width.
 #[derive(Clone, Debug, Default)]
 pub struct Text {
     lines: Vec<String>,
     style: Style,
+    align: TextAlign,
 }
 
 impl Text {
@@ -17,6 +27,7 @@ impl Text {
         Text {
             lines: lines.into_iter().map(Into::into).collect(),
             style: Style::DEFAULT,
+            align: TextAlign::Left,
         }
     }
 
@@ -26,6 +37,12 @@ impl Text {
 
     pub fn style(mut self, style: Style) -> Text {
         self.style = style;
+        self
+    }
+
+    /// Align each wrapped line within the widget's width.
+    pub fn align(mut self, align: TextAlign) -> Text {
+        self.align = align;
         self
     }
 
@@ -46,11 +63,23 @@ impl Widget for Text {
     fn render(&self, area: Rect, grid: &mut Grid) {
         let mut y = area.y;
         for line in &self.lines {
-            for piece in wrap_line(line, area.width as usize) {
+            let pieces = if line.is_empty() {
+                vec![String::new()]
+            } else {
+                wrap_line(line, area.width as usize)
+            };
+            for piece in pieces {
                 if y >= area.bottom() {
                     return;
                 }
-                grid.set_str(area.x, y, &piece, self.style);
+                let pad = (area.width as usize).saturating_sub(str_width(&piece));
+                let x = area.x
+                    + match self.align {
+                        TextAlign::Left => 0,
+                        TextAlign::Center => (pad / 2) as u16,
+                        TextAlign::Right => pad as u16,
+                    };
+                grid.set_str(x, y, &piece, self.style);
                 y += 1;
             }
         }

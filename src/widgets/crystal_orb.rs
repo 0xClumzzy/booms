@@ -78,11 +78,8 @@ impl Widget for CrystalOrb {
         if self.hue.update() >= 1.0 {
             self.hue.restart();
         }
-        // Slow vertical bob: drift up and down over time.
-        self.bob += 0.04;
-        if self.bob > 1.0 {
-            self.bob = -1.0;
-        }
+        // Slow vertical bob: drift up and down on a smooth sine.
+        self.bob = (self.bob + 0.04) % std::f32::consts::TAU;
     }
 
     fn render(&self, area: Rect, grid: &mut Grid) {
@@ -91,20 +88,15 @@ impl Widget for CrystalOrb {
 
         // Core row index (the row with the ● core).
         let core_row = 3;
+        // The whole crystal floats up by one row on the crest of the bob.
+        let bob = if self.bob.sin() > 0.5 { -1i32 } else { 0 };
 
         for (row_i, row) in CRYSTAL_ROWS.iter().enumerate() {
-            // Apply the subtle bob: skip drawing this row when bob pushes
-            // it off-screen, or draw it at a shifted row near the bob.
-            let bob_offset = if self.bob >= 0.0 && row_i == core_row {
-                // The core row bobs by one row when bob crosses a threshold.
-                if self.bob > 0.5 { 1 } else { 0 }
-            } else {
-                0
-            };
-            let y = area.y + row_i as u16 + bob_offset;
-            if y >= area.bottom() {
+            let y = area.y as i32 + row_i as i32 + bob;
+            if y < area.y as i32 || y >= area.bottom() as i32 {
                 continue;
             }
+            let y = y as u16;
 
             for (col_i, ch) in row.chars().enumerate() {
                 if ch == ' ' {

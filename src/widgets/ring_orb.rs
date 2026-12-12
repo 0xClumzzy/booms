@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::anim::{Anim, Easing};
 use crate::grid::Grid;
 use crate::layout::{Constraint, Rect};
-use crate::style::{Color, Style};
+use crate::style::{Color, Modifiers, Style};
 use crate::widgets::Widget;
 
 /// Characters used to draw a ring, in drawing order.
@@ -107,7 +107,7 @@ impl Widget for RingOrb {
                 let ch = RING_CHARS[(step + ring_i * 2) % RING_CHARS.len()];
                 let color = RING_COLORS[(step + ring_i) % RING_COLORS.len()];
                 let style = if step == 0 {
-                    Style::DEFAULT.fg(color).mods(crate::style::Modifiers::BOLD)
+                    Style::DEFAULT.fg(color).mods(Modifiers::BOLD)
                 } else {
                     Style::DEFAULT.fg(color)
                 };
@@ -133,5 +133,3 @@ impl Widget for RingOrb {
         }
     }
 }
-
-use crate::style::Modifiers;

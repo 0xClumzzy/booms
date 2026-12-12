@@ -82,6 +82,9 @@ impl Widget for PulseOrb {
         let color = self.pulse.value();
         let bright = match (color, self.pulse.from()) {
             (Color::Ansi(n), Color::Ansi(base)) => *n > *base,
+            (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) => {
+                (*r as u16 + *g as u16 + *b as u16) > (*br as u16 + *bg as u16 + *bb as u16)
+            }
             _ => true,
         };
         let ch = if bright { self.bright_ch } else { self.dim_ch };

@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 
-use crate::grid::Grid;
+use crate::grid::{Grid, str_width};
 use crate::layout::{Constraint, Rect};
 use crate::style::{Modifiers, Style};
 use crate::widgets::Widget;
@@ -14,6 +14,7 @@ pub struct List {
     cursor: usize,
     style: Style,
     highlight_style: Style,
+    highlight_symbol: Option<String>,
 }
 
 impl List {
@@ -23,7 +24,15 @@ impl List {
             cursor: 0,
             style: Style::DEFAULT,
             highlight_style: Style::DEFAULT.mods(Modifiers::REVERSE),
+            highlight_symbol: None,
         }
+    }
+
+    /// Draw `symbol` in front of the selected row (and pad the others to
+    /// match), e.g. `"❯ "`.
+    pub fn highlight_symbol(mut self, symbol: impl Into<String>) -> List {
+        self.highlight_symbol = Some(symbol.into());
+        self
     }
 
     pub fn style(mut self, style: Style) -> List {
@@ -88,12 +97,20 @@ impl Widget for List {
         let start = if cursor >= h { cursor + 1 - h } else { 0 };
         for (i, item) in self.items.iter().skip(start).take(h).enumerate() {
             let y = area.y + i as u16;
-            let style = if start + i == cursor {
+            let selected = start + i == cursor;
+            let style = if selected {
                 self.highlight_style
             } else {
                 self.style
             };
-            grid.set_str(area.x, y, item, style);
+            if let Some(symbol) = &self.highlight_symbol {
+                let symbol_w = str_width(symbol) as u16;
+                let blank = " ".repeat(symbol_w as usize);
+                grid.set_str(area.x, y, if selected { symbol } else { &blank }, style);
+                grid.set_str(area.x + symbol_w, y, item, style);
+            } else {
+                grid.set_str(area.x, y, item, style);
+            }
         }
     }
 

@@ -2,13 +2,14 @@
 //! sine waves and settles with spring-physics (ported from liquid-gooey).
 //! The blob wobbles, morphs, and cycles through a liquid color palette.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use crate::anim::{Anim, Easing, Spring};
 use crate::grid::Grid;
 use crate::layout::{Constraint, Rect};
 use crate::style::{Color, Style};
 use crate::widgets::Widget;
+use crate::widgets::shading::mix;
 
 /// Grid size of the gooey orb (square).
 const GOOEY_SIZE: usize = 9;
@@ -32,6 +33,8 @@ pub struct LiquidGooeyOrb {
     morph: Anim<f32>,
     /// Color-cycle phase through the liquid palette.
     hue: Anim<f32>,
+    /// Tick counter, used to re-nudge the blob without reading the clock.
+    ticks: u64,
 }
 
 impl LiquidGooeyOrb {
@@ -41,6 +44,7 @@ impl LiquidGooeyOrb {
             wobble: Spring::new(0.0, 0.0, 180.0, 55.0, 1.0),
             morph: Anim::new(0.0, 1.0, Duration::from_millis(3200)).easing(Easing::Linear),
             hue: Anim::new(0.0, 1.0, Duration::from_millis(4800)).easing(Easing::SineInOut),
+            ticks: 0,
         }
     }
 
@@ -62,15 +66,13 @@ impl Widget for LiquidGooeyOrb {
     }
 
     fn on_tick(&mut self) {
+        self.ticks = self.ticks.wrapping_add(1);
         // Integrate the spring for organic wobble.
         self.wobble.tick();
         // Periodically re-nudge so the blob never fully goes still.
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs_f32();
-        if self.wobble.is_settled() && now.sin() > 0.98 {
-            self.wobble.set_target(0.35 + 0.15 * now.cos());
+        if self.wobble.is_settled() && self.ticks % 48 == 0 {
+            let phase = self.ticks as f32 * 0.13;
+            self.wobble.set_target(0.35 + 0.15 * phase.cos());
         }
         if self.morph.update() >= 1.0 {
             self.morph.restart();
@@ -111,15 +113,17 @@ impl Widget for LiquidGooeyOrb {
                 let radius = 3.0 + ripple1 + ripple2 + ripple3 + wobble * 0.6;
 
                 if dist <= radius {
-                    // Character by depth: core → mid → edge.
-                    let ch = if dist <= radius * 0.35 {
+                    // Character and color by depth: bright core → soft edge.
+                    let k = (1.0 - dist / radius).clamp(0.0, 1.0);
+                    let ch = if k > 0.66 {
                         '●'
-                    } else if dist <= radius * 0.65 {
+                    } else if k > 0.33 {
                         '◍'
                     } else {
                         '○'
                     };
-                    let style = if dist <= radius * 0.35 {
+                    let color = mix(color, Color::Ansi(15), k * 0.6);
+                    let style = if k > 0.66 {
                         Style::DEFAULT.fg(color).mods(crate::style::Modifiers::BOLD)
                     } else {
                         Style::DEFAULT.fg(color)

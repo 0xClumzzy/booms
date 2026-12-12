@@ -9,6 +9,10 @@
 use std::time::{Duration, Instant};
 
 /// Easing curves for [`Anim`].
+///
+/// All curves map `0` to `0` and `1` to `1`. The sine and quad curves are
+/// gentle and cozy; `BackOut` adds a soft overshoot; `ExpoOut` snaps into
+/// place for snappy reveals.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Easing {
     /// `t`: the default, unchanged.
@@ -22,6 +26,24 @@ pub enum Easing {
     SineOut,
     /// `(1 - cos(t * PI)) / 2`: slow at both ends.
     SineInOut,
+    /// Quadratic acceleration.
+    QuadIn,
+    /// Quadratic deceleration: a soft, natural settle.
+    QuadOut,
+    /// Quadratic both ways.
+    QuadInOut,
+    /// Cubic acceleration.
+    CubicIn,
+    /// Cubic deceleration.
+    CubicOut,
+    /// Cubic both ways: buttery and smooth.
+    CubicInOut,
+    /// Exponential deceleration: fast start, snappy stop.
+    ExpoOut,
+    /// Overshoots slightly past the target, then settles: cozy bounce.
+    BackOut,
+    /// Circular both ways.
+    CircInOut,
 }
 
 impl Easing {
@@ -33,6 +55,44 @@ impl Easing {
             Easing::SineIn => 1.0 - (t * std::f32::consts::FRAC_PI_2).cos(),
             Easing::SineOut => (t * std::f32::consts::FRAC_PI_2).sin(),
             Easing::SineInOut => (1.0 - (t * std::f32::consts::PI).cos()) / 2.0,
+            Easing::QuadIn => t * t,
+            Easing::QuadOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Easing::QuadInOut => {
+                if t < 0.5 {
+                    2.0 * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+                }
+            }
+            Easing::CubicIn => t * t * t,
+            Easing::CubicOut => 1.0 - (1.0 - t).powi(3),
+            Easing::CubicInOut => {
+                if t < 0.5 {
+                    4.0 * t * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+                }
+            }
+            Easing::ExpoOut => {
+                if t >= 1.0 {
+                    1.0
+                } else {
+                    1.0 - (-10.0 * t).exp2()
+                }
+            }
+            Easing::BackOut => {
+                const C1: f32 = 1.70158;
+                const C3: f32 = C1 + 1.0;
+                let u = t - 1.0;
+                1.0 + C3 * u * u * u + C1 * u * u
+            }
+            Easing::CircInOut => {
+                if t < 0.5 {
+                    (1.0 - (1.0 - (2.0 * t).powi(2)).sqrt()) / 2.0
+                } else {
+                    ((1.0 - (-2.0 * t + 2.0).powi(2)).sqrt() + 1.0) / 2.0
+                }
+            }
         }
     }
 }
@@ -196,6 +256,10 @@ impl<T: Interpolate> Anim<T> {
 
     /// Advance the animation by wall clock time; returns the eased
     /// progress in `0..=1`.
+    ///
+    /// The easing curve shapes both the returned progress and the stored
+    /// [`value`](Anim::value): an `Anim` with `Easing::SineInOut` glides
+    /// out of and into its endpoints instead of moving linearly.
     pub fn update(&mut self) -> f32 {
         if self.finished {
             return 1.0;
@@ -205,9 +269,10 @@ impl<T: Interpolate> Anim<T> {
         } else {
             (self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32()).min(1.0)
         };
-        self.value = self.from.lerp(&self.to, t);
         let progress = self.easing.apply(t);
+        self.value = self.from.lerp(&self.to, progress);
         if t >= 1.0 {
+            self.value = self.to.clone();
             self.finished = true;
         }
         progress
@@ -317,5 +382,182 @@ impl Spring {
         } else {
             self.settled_since = None;
         }
+    }
+}
+
+/// The shape of a looping oscillation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Wave {
+    /// `(1 - cos(2πt)) / 2`: a soft breath, slow at both ends.
+    #[default]
+    Sine,
+    /// A linear up-and-down ramp.
+    Triangle,
+    /// A sine shaped by smoothstep: rounder and lazier than [`Wave::Sine`].
+    Smooth,
+}
+
+impl Wave {
+    /// Sample the wave at phase `t` (in turns; wrapped into `0..1`),
+    /// returning a value in `0..=1`.
+    pub fn sample(self, t: f32) -> f32 {
+        let t = t.rem_euclid(1.0);
+        match self {
+            Wave::Sine => (1.0 - (t * std::f32::consts::TAU).cos()) / 2.0,
+            Wave::Triangle => {
+                if t < 0.5 {
+                    t * 2.0
+                } else {
+                    2.0 - t * 2.0
+                }
+            }
+            Wave::Smooth => {
+                let tri = if t < 0.5 { t * 2.0 } else { 2.0 - t * 2.0 };
+                tri * tri * (3.0 - 2.0 * tri)
+            }
+        }
+    }
+}
+
+/// A free-running oscillation in `0..=1`, for breathing, shimmering and
+/// pulsing effects that loop forever.
+///
+/// Unlike [`Anim`], an oscillator never finishes: it follows wall-clock
+/// time and wraps every `period`. Read [`Oscillator::value`] from a
+/// widget's `render` (no `on_tick` needed), or use
+/// [`Oscillator::value_at`] with your own clock for deterministic frames.
+///
+/// ```
+/// use std::time::Duration;
+/// use booms::anim::{Oscillator, Wave};
+///
+/// let breath = Oscillator::new(Duration::from_secs(4)).wave(Wave::Smooth);
+/// let v: f32 = breath.value();
+/// assert!((0.0..=1.0).contains(&v));
+/// ```
+#[derive(Clone, Debug)]
+pub struct Oscillator {
+    period: Duration,
+    wave: Wave,
+    offset: f32,
+    start: Instant,
+}
+
+impl Oscillator {
+    /// Create an oscillator that completes one cycle every `period`.
+    pub fn new(period: Duration) -> Oscillator {
+        Oscillator {
+            period,
+            wave: Wave::default(),
+            offset: 0.0,
+            start: Instant::now(),
+        }
+    }
+
+    /// Set the wave shape.
+    pub fn wave(mut self, wave: Wave) -> Oscillator {
+        self.wave = wave;
+        self
+    }
+
+    /// Shift the phase by `offset` turns (e.g. `0.5` to start half a cycle
+    /// in), useful for staggering several breathing elements.
+    pub fn offset(mut self, offset: f32) -> Oscillator {
+        self.offset = offset;
+        self
+    }
+
+    /// The current phase in turns (`0..1`).
+    pub fn phase(&self) -> f32 {
+        self.phase_at(self.start.elapsed())
+    }
+
+    /// The current value in `0..=1`.
+    pub fn value(&self) -> f32 {
+        self.wave.sample(self.phase())
+    }
+
+    /// The value at `elapsed` since the oscillator started, without
+    /// reading the wall clock: handy for deterministic rendering and tests.
+    pub fn value_at(&self, elapsed: Duration) -> f32 {
+        self.wave.sample(self.phase_at(elapsed))
+    }
+
+    fn phase_at(&self, elapsed: Duration) -> f32 {
+        let secs = self.period.as_secs_f32();
+        if secs <= 0.0 {
+            return self.offset.rem_euclid(1.0);
+        }
+        (elapsed.as_secs_f32() / secs + self.offset).rem_euclid(1.0)
+    }
+
+    /// Restart the cycle from phase zero.
+    pub fn restart(&mut self) {
+        self.start = Instant::now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EASINGS: [Easing; 14] = [
+        Easing::Linear,
+        Easing::SmoothStep,
+        Easing::SineIn,
+        Easing::SineOut,
+        Easing::SineInOut,
+        Easing::QuadIn,
+        Easing::QuadOut,
+        Easing::QuadInOut,
+        Easing::CubicIn,
+        Easing::CubicOut,
+        Easing::CubicInOut,
+        Easing::ExpoOut,
+        Easing::BackOut,
+        Easing::CircInOut,
+    ];
+
+    #[test]
+    fn easings_hit_their_endpoints() {
+        for e in EASINGS {
+            assert!(e.apply(0.0).abs() < 1e-5, "{e:?} at 0");
+            assert!((e.apply(1.0) - 1.0).abs() < 1e-5, "{e:?} at 1");
+            assert!(e.apply(-1.0).is_finite());
+            assert!(e.apply(2.0).is_finite());
+        }
+    }
+
+    #[test]
+    fn anim_value_follows_the_easing() {
+        // A zero-duration animation is immediately at its end value.
+        let mut a = Anim::new(0.0f32, 100.0, Duration::ZERO).easing(Easing::QuadOut);
+        assert_eq!(a.update(), 1.0);
+        assert_eq!(*a.value(), 100.0);
+        assert!(a.is_finished());
+    }
+
+    #[test]
+    fn wave_shapes() {
+        assert!(Wave::Sine.sample(0.0).abs() < 1e-6);
+        assert!((Wave::Sine.sample(0.5) - 1.0).abs() < 1e-6);
+        assert!((Wave::Triangle.sample(0.25) - 0.5).abs() < 1e-6);
+        assert_eq!(Wave::Smooth.sample(0.0), 0.0);
+        assert_eq!(Wave::Smooth.sample(0.5), 1.0);
+        // Phases wrap.
+        assert_eq!(Wave::Sine.sample(2.5), Wave::Sine.sample(0.5));
+    }
+
+    #[test]
+    fn oscillator_is_deterministic_for_a_given_elapsed_time() {
+        let o = Oscillator::new(Duration::from_secs(2)).wave(Wave::Sine);
+        let v = o.value_at(Duration::from_millis(500));
+        assert!((v - 0.5).abs() < 1e-3);
+        assert_eq!(v, o.value_at(Duration::from_millis(500)));
+        // A half-cycle offset turns the rise into a fall.
+        let staggered = Oscillator::new(Duration::from_secs(2))
+            .wave(Wave::Sine)
+            .offset(0.5);
+        assert!((staggered.value_at(Duration::from_millis(500)) - 0.5).abs() < 1e-3);
     }
 }

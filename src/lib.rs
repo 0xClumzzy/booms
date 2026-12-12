@@ -30,6 +30,8 @@
 //!   "Noctalia" trailing-bubble capsule prompt, with right-side time.
 //! - [`Panel`]: rounded / square / double / thick borders whose titles wrap
 //!   around the border perimeter.
+//! - [`Theme`]: curated cozy palettes (Catppuccin, Gruvbox, Nord, Rosé Pine,
+//!   Tokyo Night, Solarized) with gradient helpers.
 //! - [`RatatuiView`](crate::widgets::RatatuiView) (feature `ratatui`): render
 //!   real [`ratatui`](https://crates.io/crates/ratatui) widgets
 //!   (Paragraph, Table, Gauge, ...) inside booms.
@@ -62,10 +64,11 @@ pub mod layout;
 pub mod markdown;
 pub mod style;
 pub mod term;
+pub mod theme;
 pub mod transitions;
 pub mod widgets;
 
-pub use anim::{Anim, Easing, Interpolate, Spring};
+pub use anim::{Anim, Easing, Interpolate, Oscillator, Spring, Wave};
 pub use app::App;
 pub use asciify::AsciifyEffect;
 pub use crossterm::event::{
@@ -75,12 +78,14 @@ pub use grid::{Cell, Grid};
 pub use layout::{Constraint, Rect};
 pub use markdown::{MdLine, MdSpan, render_markdown};
 pub use style::{Color, Modifiers, Style};
+pub use theme::Theme;
 pub use transitions::{SlideDirection, Transition};
 #[cfg(feature = "ratatui")]
 pub use widgets::RatatuiView;
 pub use widgets::{
-    Asciify, AuraOrb, BarChart, Block, BorderType, Borders, CometOrb, CrystalOrb, Gauge,
-    HeartbeatOrb, Input, LineGauge, LiquidGooeyOrb, List, MarkdownText, MorphOrb, OrbSize,
+    Asciify, AuraOrb, BarChart, Block, BorderType, Borders, CometOrb, CrystalOrb, EllipsisOrb,
+    Gauge, HeartbeatOrb, Input, LineGauge, LiquidGooeyOrb, List, MarkdownText, MorphOrb, OrbSize,
     OrbState, Panel, PulseOrb, RingOrb, RippleOrb, Scrollbar, Sparkline, SpinnerOrb, StarshipInput,
-    StarshipPrompt, Table, Tabs, Text, ThinkingOrb, TitleAlignment, TitlePosition, WaveOrb,
+    StarshipPrompt, Table, Tabs, Text, TextAlign, ThinkingOrb, TitleAlignment, TitlePosition,
+    WaveOrb,
 };

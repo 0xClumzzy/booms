@@ -29,6 +29,12 @@ impl Color {
             _ => None,
         }
     }
+
+    /// The color as 24-bit RGB. [`Color::Default`] maps to black `(0, 0, 0)`,
+    /// matching the transparency math.
+    pub const fn to_rgb(self) -> (u8, u8, u8) {
+        src_channels(self)
+    }
 }
 
 /// Text attributes, as a bitset.

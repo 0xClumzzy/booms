@@ -41,6 +41,9 @@ pub struct App {
     pub canvas_fg: Color,
     /// Canvas background color semi-transparent cells blend toward.
     pub canvas_bg: Color,
+    /// Reused scratch grid for compositing transitions (avoids a clone per
+    /// frame while a transition runs).
+    transition_grid: Option<Grid>,
 }
 
 impl App {
@@ -61,6 +64,7 @@ impl App {
             transition_from: None,
             canvas_fg: Color::Default,
             canvas_bg: Color::Default,
+            transition_grid: None,
         })
     }
 
@@ -193,51 +197,56 @@ impl App {
 
     fn render(&mut self) -> io::Result<()> {
         let focused = self.focused;
-        let (views, grid) = (&mut self.views, &mut self.grid);
-        let current = views.last_mut().unwrap();
+        let (w, h) = (self.grid.width(), self.grid.height());
+        let constraints: Vec<Constraint> = self
+            .views
+            .last()
+            .unwrap()
+            .iter()
+            .map(|widget| widget.constraint())
+            .collect();
+        let rects = layout_col(Rect::new(0, 0, w, h), &constraints);
+        let mut cursor: Option<(u16, u16)> = None;
 
-        if self.transition.is_some() {
-            // During a transition: render the incoming view into grid,
-            // then composite it with the outgoing view snapshot.
-            grid.clear(Style::DEFAULT);
-            let constraints: Vec<Constraint> = current.iter().map(|w| w.constraint()).collect();
-            let rects = layout_col(Rect::new(0, 0, grid.width(), grid.height()), &constraints);
-            let mut cursor: Option<(u16, u16)> = None;
+        if let Some(transition) = self.transition.as_mut() {
+            // During a transition: render the incoming view into the scratch
+            // grid, then composite it over the outgoing snapshot into the
+            // real grid. The scratch grid is reused every frame.
+            let scratch = self
+                .transition_grid
+                .get_or_insert_with(|| Grid::new(w, h, Cell::blank()));
+            if scratch.width() != w || scratch.height() != h {
+                *scratch = Grid::new(w, h, Cell::blank());
+            }
+            scratch.set_canvas_colors(self.canvas_fg, self.canvas_bg);
+            scratch.clear(Style::DEFAULT);
+            let current = self.views.last().unwrap();
             for (i, (widget, rect)) in current.iter().zip(rects.iter()).enumerate() {
                 if focused == Some(i) {
                     cursor = widget.cursor_pos(*rect);
                 }
-                widget.render(*rect, grid);
+                widget.render(*rect, scratch);
             }
             let from = self.transition_from.as_ref().unwrap();
-            let mut composite_grid = grid.clone();
-            if let Some(t) = self.transition.as_mut() {
-                composite(t, from, grid, &mut composite_grid);
-            }
-            *grid = composite_grid;
-            self.term.draw(grid)?;
-            if let Some((x, y)) = cursor {
-                self.term.set_cursor(x, y)?;
-            }
-            Ok(())
+            composite(transition, from, scratch, &mut self.grid);
         } else {
-            // Normal render: clear, render all widgets in the current view.
-            grid.clear(Style::DEFAULT);
-            let constraints: Vec<Constraint> = current.iter().map(|w| w.constraint()).collect();
-            let rects = layout_col(Rect::new(0, 0, grid.width(), grid.height()), &constraints);
-            let mut cursor: Option<(u16, u16)> = None;
+            // Normal render: clear, then render all widgets in the current view.
+            self.grid.clear(Style::DEFAULT);
+            let current = self.views.last().unwrap();
             for (i, (widget, rect)) in current.iter().zip(rects.iter()).enumerate() {
                 if focused == Some(i) {
                     cursor = widget.cursor_pos(*rect);
                 }
-                widget.render(*rect, grid);
+                widget.render(*rect, &mut self.grid);
             }
-            self.term.draw(grid)?;
-            if let Some((x, y)) = cursor {
-                self.term.set_cursor(x, y)?;
-            }
-            Ok(())
         }
+
+        self.term.draw(&self.grid)?;
+        match cursor {
+            Some((x, y)) => self.term.set_cursor(x, y)?,
+            None => self.term.hide_cursor()?,
+        }
+        Ok(())
     }
 
     fn handle_key(&mut self, key: &KeyEvent) {
@@ -361,7 +370,9 @@ impl App {
         }
         let start = self.focused.unwrap_or(n);
         for k in 1..=n {
-            let i = start.wrapping_sub(k) % n;
+            // `start + n - k` is always non-negative (k <= n) and wraps
+            // correctly even when `start` is `n` (no focus yet).
+            let i = (start + n - k) % n;
             if self.views.last().unwrap()[i].is_focusable() {
                 self.set_focus(Some(i));
                 return;

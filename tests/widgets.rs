@@ -76,6 +76,18 @@ fn list_moves_the_cursor() {
 }
 
 #[test]
+fn list_highlight_symbol_marks_the_selection() {
+    let mut grid = Grid::new(10, 3, Cell::blank());
+    let list = List::new(["a", "b", "c"]).highlight_symbol("❯ ");
+    list.render(Rect::new(0, 0, 10, 3), &mut grid);
+    assert_eq!(grid.get(0, 0).ch, '❯');
+    assert_eq!(grid.get(2, 0).ch, 'a');
+    // Unselected rows keep the column free of symbols.
+    assert_eq!(grid.get(0, 1).ch, ' ');
+    assert_eq!(grid.get(2, 1).ch, 'b');
+}
+
+#[test]
 fn focusability() {
     let input = Input::new();
     let list = List::new(["a"]);
@@ -189,9 +201,11 @@ fn markdown_text_renders_headings_and_bold() {
     let mut grid = Grid::new(20, 3, Cell::blank());
     MarkdownText::new("# Hello\n\nsome **bold**", Color::Ansi(14))
         .render(Rect::new(0, 0, 20, 3), &mut grid);
-    // The heading lands on the first row, styled and underlined.
-    assert_eq!(grid.get(0, 0).ch, 'H');
-    let head = grid.get(0, 0).style;
+    // The heading lands on the first row after its level marker, styled
+    // and underlined.
+    assert_eq!(grid.get(0, 0).ch, '▌');
+    assert_eq!(grid.get(2, 0).ch, 'H');
+    let head = grid.get(2, 0).style;
     assert!(head.mods.contains(Modifiers::UNDERLINE));
     // The paragraph starts on the third row (blank line between).
     assert_eq!(grid.get(0, 2).ch, 's');
@@ -202,11 +216,11 @@ fn markdown_text_wraps_at_width() {
     let mut grid = Grid::new(10, 6, Cell::blank());
     MarkdownText::new("one two three four", Color::Ansi(14))
         .render(Rect::new(0, 0, 10, 6), &mut grid);
-    // The wrap is character-based: "one two th" fills the first row and
-    // the remainder continues on the next row.
+    // The wrap is word-aware: "one two" fills the first row and the rest
+    // continues on the next row.
     let row0: String = (0..10).map(|x| grid.get(x, 0).ch).collect();
-    assert_eq!(row0, "one two th");
-    assert_eq!(grid.get(0, 1).ch, 'r');
+    assert_eq!(row0.trim_end(), "one two");
+    assert_eq!(grid.get(0, 1).ch, 't');
 }
 
 #[test]

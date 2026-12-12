@@ -1,5 +1,6 @@
-//! A demo of booms view transitions: fade, slide, and cube wipes between
-//! full-screen views, driven by eased [`Anim`](booms::anim::Anim) progress.
+//! A demo of booms view transitions: fade, slide, cube and bloom wipes
+//! between full-screen views, driven by eased [`Anim`](booms::anim::Anim)
+//! progress.
 //!
 //! Press any key to cycle transition type and switch view.
 //! Press Escape or Ctrl+C to quit.
@@ -130,11 +131,12 @@ impl Demo {
 
     fn run(mut self) -> io::Result<()> {
         self.render()?;
-        let transitions: [Transition; 4] = [
+        let transitions: [Transition; 5] = [
             Transition::fade(Duration::from_millis(700)),
             Transition::slide(Duration::from_millis(700), SlideDirection::Left),
             Transition::slide(Duration::from_millis(700), SlideDirection::Right),
             Transition::cube(Duration::from_millis(700)),
+            Transition::bloom(Duration::from_millis(700)),
         ];
         let mut ti = 0usize;
 

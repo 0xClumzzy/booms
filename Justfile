@@ -44,6 +44,9 @@ run-rich:
 run-aesthetic:
 	cargo run --example aesthetic
 
+run-cozy:
+	cargo run --example cozy
+
 run-agent:
 	cargo run --example agent_harness
 
@@ -54,7 +57,7 @@ run-gpu:
 	cargo run --features gpu --example gpu
 
 # Run all examples
-run-all: run-demo run-orbs run-transitions run-rich run-aesthetic run-agent
+run-all: run-demo run-orbs run-transitions run-rich run-aesthetic run-cozy run-agent
 
 # Publish dry-run
 publish-dry-run:

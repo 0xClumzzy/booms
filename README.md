@@ -29,6 +29,7 @@ data widgets, optional headless wgpu rendering, and a full AI agent harness.
 | Run transitions | `cargo run --example transitions` |
 | Run rich gallery | `cargo run --example rich` |
 | Run aesthetic showcase | `cargo run --example aesthetic` |
+| Run cozy showcase | `cargo run --example cozy` |
 | Run AI agent harness | `cargo run --example agent_harness` |
 | Run with ratatui widgets | `cargo run --features ratatui --example native_ratatui` |
 | Run GPU plasma demo | `cargo run --features gpu --example gpu` |
@@ -51,16 +52,11 @@ data widgets, optional headless wgpu rendering, and a full AI agent harness.
   its area, dithered with an ordered Bayer pattern.
 - `Panel`: a bordered box (plain, rounded `╭╮╰╯`, double, or thick) whose
   title wraps around the border perimeter and continues past corners; content
-  is word-wrapped. See [Panels](#panels).
+  is word-wrapped; supports opacity for crisp transparency. See [Panels](#panels).
 - `Gauge`, `LineGauge`, `Sparkline`, `BarChart`, `Tabs`, `Table`:
   ratatui-inspired data widgets. See [Ratatui-inspired widgets](#ratatui-inspired-widgets).
 - `StarshipPrompt`, `StarshipInput`: a starship-style prompt with noctalia
   capsules and an editable input line. See [Starship prompt](#starship-prompt).
-- `Panel`: a bordered box (plain, rounded `╭╮╰╯`, double, or thick) whose
-  title wraps around the border perimeter and continues past corners; content
-  is word-wrapped; supports opacity for crisp transparency. See [Panels](#panels).
-- `Gauge`, `LineGauge`, `Sparkline`, `BarChart`, `Tabs`, `Table`:
-  ratatui-inspired data widgets. See [Ratatui-inspired widgets](#ratatui-inspired-widgets).
 - `RatatuiView` (feature `ratatui`): render real `ratatui` widgets
   (Paragraph, Block, Gauge, Table, List, Tabs, Sparkline, BarChart, …) inside
   booms. See [Native ratatui support](#native-ratatui-support).
@@ -107,10 +103,11 @@ data widgets, optional headless wgpu rendering, and a full AI agent harness.
 ## Animations and transitions
 
 The [`anim`](src/anim.rs) module interpolates values over time with eased
-curves: [`Easing`](src/anim.rs) carries thinking-orbs' smoothstep curve;
-[`Spring`](src/anim.rs) is a spring-physics transition (ported from the
-liquid-gooey spring engine). Advance it from a widget's `on_tick` and read
-[`Anim::value`](src/anim.rs):
+curves. [`Easing`](src/anim.rs) covers the cozy classics: `SineInOut`,
+`SmoothStep`, `QuadOut`, `CubicInOut`, `ExpoOut`, `BackOut` (a soft
+overshoot) and more. [`Spring`](src/anim.rs) is a spring-physics transition
+(ported from the liquid-gooey spring engine). Advance either from a
+widget's `on_tick` and read its value:
 
 ```rust
 use std::time::Duration;
@@ -123,11 +120,24 @@ fade.update();
 let color: Color = *fade.value();
 ```
 
+[`Oscillator`](src/anim.rs) is the looping counterpart: a free-running
+[`Wave`](src/anim.rs) (`Sine`, `Triangle`, `Smooth`) in `0..=1` for
+breathing, shimmering and pulsing effects that never finish:
+
+```rust
+use std::time::Duration;
+use booms::anim::{Oscillator, Wave};
+
+let breath = Oscillator::new(Duration::from_secs(4)).wave(Wave::Smooth);
+let value: f32 = breath.value();
+```
+
 The [`transitions`](src/transitions.rs) module provides animated
-transitions between full-screen views: `Fade` (speckled dissolve),
-`Slide` (directional reveal), and `Cube` (vertical strip wipe), all driven
-by eased progress. Use [`App::push_view`](src/app.rs) and
-[`App::pop_view`](src/app.rs) to switch views with a transition:
+transitions between full-screen views: `Fade` (Bayer-dithered dissolve),
+`Slide` (directional slide), `Cube` (vertical strip wipe), and `Bloom`
+(a soft radial reveal from the center), all driven by eased progress. Use
+[`App::push_view`](src/app.rs) and [`App::pop_view`](src/app.rs) to switch
+views with a transition:
 
 ```rust
 use booms::app::App;
@@ -158,13 +168,14 @@ use booms::style::Color;
 let lines = render_markdown("# Title\n\n- **bold** item", 40, Color::Ansi(14));
 ```
 
-Supported: headings (`#`…`######`, colored + underline), horizontal rules,
-blockquotes (left margin, italic), ordered/unordered lists, task lists
-(`- [ ]` / `- [x]` with `✓`/`✗`), inline `**bold**`, `*italic*`,
-`~~strike~~`, `` `code` `` (dim, background tint), `[links](url)`
-(underlined + the URL shown), and fenced code blocks with a language label
-and background tint. Markdown keeps its own colors; `role_color` only
-tints list markers, so a message can be tinted per speaker.
+Supported: headings (`#`…`######` with level markers, a hanging indent and
+wrapped text), horizontal rules, nested blockquotes (repeated left bar,
+italic), ordered/unordered lists, task lists (`- [ ]` / `- [x]` with
+`✗`/`✓`), inline `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``
+(background tint), `[links](url)` (underlined + the URL shown), and fenced
+code blocks drawn as rounded boxes with a language label. Lines wrap on word
+boundaries, and Markdown keeps its own colors; `role_color` only tints list
+markers, so a message can be tinted per speaker.
 
 ## Asciify animations
 
@@ -240,14 +251,37 @@ text -- can carry its own opacity, so a `Panel` at `opacity(160)` over a neon
 `NeonOrb` reads as glass over glow. Combined with rounded borders and
 wrap-around titles, this is booms' answer to crisp transparent TUI interfaces.
 
+## Themes and cozy color
+
+The [`theme`](src/theme.rs) module ships curated palettes for cozy terminal
+interfaces: Catppuccin Mocha and Latte, Gruvbox Dark, Nord, Rosé Pine, Tokyo
+Night, and Solarized Light. A `Theme` exposes semantic roles (`bg`, `fg`,
+`surface`, `overlay`, `muted`, `subtle`, `accent`, and a full accent set from
+`red` to `pink`) plus helpers for canvas colors, styles, and gradients:
+
+```rust
+use booms::theme::Theme;
+
+let theme = Theme::ROSE_PINE;
+let (fg, bg) = theme.canvas(); // pass to App::set_canvas_colors
+let accent = theme.paint(theme.accent);
+let glow = theme.aurora(0.4); // smooth blue → purple → pink → orange sweep
+```
+
+`gradient(&[Color], t)` samples any multi-stop gradient as 24-bit RGB, so
+even named ANSI colors blend smoothly. `Theme::by_name("nord")` looks a
+palette up by name for pickers and galleries.
+
 ## Ratatui-inspired widgets
 
 A small set of familiar data widgets, kept in booms' reference-based `Widget`
-style: `Gauge` (a labeled `████░░░░` progress bar), `LineGauge` (a thin one-line
-track), `Sparkline` (`▁▂▃▄▅▆▇█` bars), `BarChart` (labeled horizontal bars),
-`Tabs` (a selectable tab bar), and `Table` (a header plus rows with automatic
-column widths). Unlike ratatui's consuming `Widget::render(self, …)`, these
-borrow `&self` so they can be held in an `App` and re-rendered every tick.
+style: `Gauge` (a labeled progress bar with partial-block sub-cell precision
+and a gradient fill), `LineGauge` (a thin one-line track), `Sparkline`
+(`▁▂▃▄▅▆▇█` bars that glow with height), `BarChart` (labeled horizontal bars),
+`Tabs` (a selectable tab bar with a highlighted pill), and `Table` (a header,
+a separator rule, automatic column widths, zebra rows and cell truncation).
+Unlike ratatui's consuming `Widget::render(self, …)`, these borrow `&self` so
+they can be held in an `App` and re-rendered every tick.
 
 ## Native ratatui support (feature `ratatui`)
 
@@ -322,6 +356,7 @@ See [`examples/demo.rs`](examples/demo.rs),
 [`examples/transitions.rs`](examples/transitions.rs),
 [`examples/agent_harness.rs`](examples/agent_harness.rs),
 [`examples/aesthetic.rs`](examples/aesthetic.rs),
+[`examples/cozy.rs`](examples/cozy.rs),
 [`examples/rich.rs`](examples/rich.rs), and
 [`examples/gpu.rs`](examples/gpu.rs): fade-in banners,
 traveling-beam blocks, bouncing orbs, crystal gems, rotating rings,
@@ -329,6 +364,7 @@ liquid gooey blobs, wave rings, ticking clocks, selectable lists, text
 inputs, view transitions, a full AI agent harness with streaming output, a
 rich panel/orb/data-widget gallery ([`examples/rich.rs`](examples/rich.rs)),
 an aesthetic glass-panel/orb showcase ([`examples/aesthetic.rs`](examples/aesthetic.rs)),
+a breathing aurora corner ([`examples/cozy.rs`](examples/cozy.rs)),
 and an offscreen wgpu plasma demo ([`examples/gpu.rs`](examples/gpu.rs)).
 
 ## Quick start
@@ -354,6 +390,7 @@ cargo run --example orbs
 cargo run --example transitions
 cargo run --example agent_harness
 cargo run --example aesthetic
+cargo run --example cozy
 cargo run --example rich
 cargo run --features ratatui --example native_ratatui
 cargo run --features gpu --example gpu
@@ -363,10 +400,11 @@ Keys: arrow keys move the list, Tab/Shift+Tab move focus, Escape or Ctrl+C quits
 
 ## Design notes
 
-- Animations run at the app's tick rate (default 50 ms) from `on_tick`: no extra threads.
-- The grid is diffed each frame; only changed cells are written to the terminal.
-- Views are stacked; `push_view` snapshots the outgoing grid and composites it with the incoming grid during the transition.
+- Animations run at the app's tick rate (default 50 ms) from `on_tick`: no extra threads. `Anim` follows a duration and easing curve; `Spring` follows physical constants; `Oscillator` loops forever.
+- The grid is diffed each frame; the diff renderer skips unchanged rows, batches escape sequences into one reused buffer, and only repositions the cursor when the next changed cell is not already under it. The previous frame is updated in place instead of being cloned, so a steady frame allocates nothing.
+- Views are stacked; `push_view` snapshots the outgoing grid and composites it with the incoming grid during the transition. Transition compositing reuses a scratch grid instead of cloning per frame.
 - Widgets borrow `&self` when rendering (like ratatui's `WidgetRef`), so they can live in an `App` and animate from `on_tick`; mouse hit-testing uses the layout rects computed the same way as rendering.
+- Orb shading is shared through `widgets::shading`: aspect-corrected distances (terminal cells are twice as tall as wide), a density ramp, and color glows, so every orb stays round and consistent.
 - The `gpu` feature is off by default; wgpu, pollster, and the offscreen render/readback path are only compiled in when it is enabled.
 - Orb widgets reference primitives from thinking-orbs (smoothstep), liquid-gooey (spring engine), and Libraries.dev border-beam (traveling beams): those projects are read-only references, not dependencies.
 - Transparency is simulated by alpha-blending semi-transparent cells over the grid's canvas colors before storing; the diff renderer writes only solid cells. Set canvas colors with `App::set_canvas_colors` to match your terminal theme so glass panels look crisp.

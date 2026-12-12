@@ -74,6 +74,7 @@ pub mod ratatui;
 pub mod ratatui_native;
 pub mod ring_orb;
 pub mod scrollbar;
+mod shading;
 pub mod starship;
 pub mod text;
 pub mod thinking_orb;
@@ -87,7 +88,8 @@ pub use input::Input;
 pub use list::List;
 pub use markdown::MarkdownText;
 pub use orbs::{
-    AuraOrb, CometOrb, GlassOrb, HeartbeatOrb, MorphOrb, NeonOrb, RippleOrb, SpinnerOrb,
+    AuraOrb, CometOrb, EllipsisOrb, GlassOrb, HeartbeatOrb, MorphOrb, NeonOrb, RippleOrb,
+    SpinnerOrb,
 };
 pub use panel::{BorderType, Panel, TitleAlignment, TitlePosition};
 pub use pulse_orb::PulseOrb;
@@ -97,6 +99,6 @@ pub use ratatui_native::RatatuiView;
 pub use ring_orb::RingOrb;
 pub use scrollbar::Scrollbar;
 pub use starship::{StarshipInput, StarshipPrompt};
-pub use text::{Text, wrap_line as wrap_text};
+pub use text::{Text, TextAlign, wrap_line as wrap_text};
 pub use thinking_orb::{OrbSize, OrbState, ThinkingOrb};
 pub use wave_orb::WaveOrb;

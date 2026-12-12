@@ -11,7 +11,7 @@
 //! [`MdLine::spans`] to draw it however you like (the agent harness
 //! prefixes role labels onto the first line of each message this way).
 
-use crate::grid::{Grid, char_width, str_width};
+use crate::grid::{Grid, char_width, str_width, truncate_width};
 use crate::style::{Color, Modifiers, Style};
 
 /// A rendered markdown line: a run of styled spans.
@@ -142,38 +142,47 @@ fn render_line(line: &str, width: usize, role_color: Color) -> Vec<MdLine> {
 
     // Headings: `#` … `######`
     if let Some((level, content)) = strip_heading(line) {
-        result.push(MdLine {
-            spans: vec![MdSpan::new(content, heading_style(level))],
-        });
-        return result;
+        return render_heading(level, content, width);
     }
 
     // Horizontal rule: `---`, `***`, `___` and friends.
     if is_hr(line) {
+        let n = width.clamp(3, 60);
+        let mid = n / 2;
         result.push(MdLine {
-            spans: vec![MdSpan::new(
-                "━".repeat(width.clamp(1, 60)),
-                Style::DEFAULT.fg(Color::Ansi(8)),
-            )],
+            spans: vec![
+                MdSpan::new("─".repeat(mid), Style::DEFAULT.fg(Color::Ansi(8))),
+                MdSpan::new("◦", Style::DEFAULT.fg(Color::Ansi(13))),
+                MdSpan::new("─".repeat(n - mid - 1), Style::DEFAULT.fg(Color::Ansi(8))),
+            ],
         });
         return result;
     }
 
-    // Blockquote: `>` with a left margin.
-    if let Some(content) = line.strip_prefix('>') {
-        let mut spans = vec![MdSpan::new(
-            "▌ ",
-            Style::DEFAULT.fg(Color::Ansi(8)).mods(Modifiers::BOLD),
-        )];
-        spans.extend(
-            parse_inline(content.trim_start())
-                .into_iter()
-                .map(|mut span| {
-                    span.style = span.style.mods(Modifiers::ITALIC);
-                    span
-                }),
-        );
-        result.extend(wrap_spans(spans, width));
+    // Blockquote: `>` (possibly nested) with a left margin on every line.
+    if line.starts_with('>') {
+        let mut depth = 0usize;
+        let mut content = line;
+        while let Some(rest) = content.strip_prefix('>') {
+            depth += 1;
+            content = rest.trim_start();
+        }
+        let prefix = "▌ ".repeat(depth.min(4));
+        let prefix_w = str_width(&prefix);
+        let bar_style = Style::DEFAULT
+            .fg(Color::Ansi(if depth > 1 { 6 } else { 8 }))
+            .mods(Modifiers::BOLD);
+        let content: Vec<MdSpan> = parse_inline(content)
+            .into_iter()
+            .map(|mut span| {
+                span.style = span.style.mods(Modifiers::ITALIC);
+                span
+            })
+            .collect();
+        for mut wl in wrap_spans(content, width.saturating_sub(prefix_w).max(1)) {
+            wl.spans.insert(0, MdSpan::new(prefix.clone(), bar_style));
+            result.push(wl);
+        }
         return result;
     }
 
@@ -199,18 +208,59 @@ fn strip_heading(line: &str) -> Option<(usize, &str)> {
     Some((level.min(6), after.trim_start()))
 }
 
-fn heading_style(level: usize) -> Style {
+/// Render a heading with a small level marker and a hanging indent, wrapped
+/// to `width` so long headings stay inside the panel.
+fn render_heading(level: usize, content: &str, width: usize) -> Vec<MdLine> {
+    let (mut prefix, style) = heading_style(level);
+    if width <= str_width(prefix) {
+        prefix = "";
+    }
+    let prefix_w = str_width(prefix);
+    let wrapped = wrap_spans(
+        vec![MdSpan::new(content, style)],
+        width.saturating_sub(prefix_w).max(1),
+    );
+    let mut lines = Vec::new();
+    for (i, mut line) in wrapped.into_iter().enumerate() {
+        let lead = if i == 0 {
+            prefix.to_string()
+        } else {
+            " ".repeat(prefix_w)
+        };
+        line.spans.insert(0, MdSpan::new(lead, style));
+        lines.push(line);
+    }
+    lines
+}
+
+fn heading_style(level: usize) -> (&'static str, Style) {
     match level {
-        1 => Style::DEFAULT
-            .fg(Color::Ansi(13))
-            .mods(Modifiers::BOLD | Modifiers::UNDERLINE),
-        2 => Style::DEFAULT
-            .fg(Color::Ansi(11))
-            .mods(Modifiers::BOLD | Modifiers::UNDERLINE),
-        3 => Style::DEFAULT.fg(Color::Ansi(14)).mods(Modifiers::BOLD),
-        4 => Style::DEFAULT.fg(Color::Ansi(10)).mods(Modifiers::BOLD),
-        5 => Style::DEFAULT.fg(Color::Ansi(12)).mods(Modifiers::BOLD),
-        _ => Style::DEFAULT.fg(Color::Ansi(8)).mods(Modifiers::BOLD),
+        1 => (
+            "▌ ",
+            Style::DEFAULT
+                .fg(Color::Ansi(13))
+                .mods(Modifiers::BOLD | Modifiers::UNDERLINE),
+        ),
+        2 => (
+            "▎ ",
+            Style::DEFAULT.fg(Color::Ansi(11)).mods(Modifiers::BOLD),
+        ),
+        3 => (
+            "▸ ",
+            Style::DEFAULT.fg(Color::Ansi(14)).mods(Modifiers::BOLD),
+        ),
+        4 => (
+            "› ",
+            Style::DEFAULT.fg(Color::Ansi(10)).mods(Modifiers::BOLD),
+        ),
+        5 => (
+            "· ",
+            Style::DEFAULT.fg(Color::Ansi(12)).mods(Modifiers::BOLD),
+        ),
+        _ => (
+            "· ",
+            Style::DEFAULT.fg(Color::Ansi(8)).mods(Modifiers::BOLD),
+        ),
     }
 }
 
@@ -459,6 +509,9 @@ fn url_style() -> Style {
 // Wrapping
 // ---------------------------------------------------------------------------
 
+/// Wrap styled text to `width` columns, breaking on word boundaries and
+/// hard-splitting words longer than a whole line. Runs of spaces collapse to
+/// one, and wrapped lines are trimmed of trailing spaces.
 fn wrap_spans(spans: Vec<MdSpan>, width: usize) -> Vec<MdLine> {
     let width = width.max(1);
 
@@ -470,97 +523,152 @@ fn wrap_spans(spans: Vec<MdSpan>, width: usize) -> Vec<MdLine> {
         }
     }
 
-    let mut lines: Vec<Vec<MdSpan>> = Vec::new();
-    let mut cur: Vec<MdSpan> = Vec::new();
+    let mut lines: Vec<Vec<(char, Style)>> = Vec::new();
+    let mut cur: Vec<(char, Style)> = Vec::new();
     let mut cur_w = 0usize;
+    let mut i = 0usize;
 
-    for (ch, style) in cells {
+    while i < cells.len() {
+        let (ch, style) = cells[i];
         if ch == '\n' {
-            lines.push(std::mem::take(&mut cur));
-            cur_w = 0;
+            push_wrapped_line(&mut lines, &mut cur, &mut cur_w, true);
+            i += 1;
             continue;
         }
-        let w = char_width(ch) as usize;
-        if w > 0 && cur_w + w > width && cur_w > 0 {
-            lines.push(std::mem::take(&mut cur));
-            cur_w = 0;
-        }
-        if let Some(last) = cur.last_mut() {
-            if last.style == style {
-                last.text.push(ch);
-                if w > 0 {
-                    cur_w += w;
-                }
-                continue;
+        if ch == ' ' {
+            // Collapse runs of spaces to one and drop them at line start.
+            while i < cells.len() && cells[i].0 == ' ' {
+                i += 1;
             }
+            if cur_w > 0 {
+                if cur_w + 1 > width {
+                    push_wrapped_line(&mut lines, &mut cur, &mut cur_w, false);
+                } else {
+                    cur.push((' ', style));
+                    cur_w += 1;
+                }
+            }
+            continue;
         }
-        cur.push(MdSpan {
-            text: ch.to_string(),
-            style,
-        });
-        if w > 0 {
-            cur_w += w;
+        // A word: everything up to the next space or newline.
+        let start = i;
+        while i < cells.len() && cells[i].0 != ' ' && cells[i].0 != '\n' {
+            i += 1;
+        }
+        let word = &cells[start..i];
+        let word_w: usize = word.iter().map(|(c, _)| char_width(*c) as usize).sum();
+        if cur_w > 0 && cur_w + word_w > width {
+            push_wrapped_line(&mut lines, &mut cur, &mut cur_w, false);
+        }
+        if word_w > width {
+            // A word longer than the line: hard-break it.
+            for (c, st) in word {
+                let w = char_width(*c) as usize;
+                if cur_w + w > width && cur_w > 0 {
+                    push_wrapped_line(&mut lines, &mut cur, &mut cur_w, false);
+                }
+                cur.push((*c, *st));
+                cur_w += w;
+            }
+        } else {
+            cur.extend_from_slice(word);
+            cur_w += word_w;
         }
     }
     if !cur.is_empty() || lines.is_empty() {
-        lines.push(cur);
+        push_wrapped_line(&mut lines, &mut cur, &mut cur_w, false);
     }
 
-    lines.into_iter().map(|spans| MdLine { spans }).collect()
+    lines
+        .into_iter()
+        .map(|cells| MdLine {
+            spans: spans_from_cells(cells),
+        })
+        .collect()
+}
+
+/// Flush `cur` into `lines` as one wrapped line. `force` keeps deliberately
+/// empty lines (from explicit newlines); otherwise empty lines are dropped.
+fn push_wrapped_line(
+    lines: &mut Vec<Vec<(char, Style)>>,
+    cur: &mut Vec<(char, Style)>,
+    cur_w: &mut usize,
+    force: bool,
+) {
+    while matches!(cur.last(), Some((' ', _))) {
+        cur.pop();
+    }
+    if !cur.is_empty() || force {
+        lines.push(std::mem::take(cur));
+    }
+    *cur_w = 0;
+}
+
+/// Merge adjacent cells that share a style back into spans.
+fn spans_from_cells(cells: Vec<(char, Style)>) -> Vec<MdSpan> {
+    let mut spans: Vec<MdSpan> = Vec::new();
+    for (ch, style) in cells {
+        if let Some(last) = spans.last_mut() {
+            if last.style == style {
+                last.text.push(ch);
+                continue;
+            }
+        }
+        spans.push(MdSpan {
+            text: ch.to_string(),
+            style,
+        });
+    }
+    spans
 }
 
 // ---------------------------------------------------------------------------
 // Code blocks
 // ---------------------------------------------------------------------------
 
-/// Truncate to at most `max` characters (char-safe, unlike byte slicing).
-fn truncate_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
-
 fn render_code_block(lines: &[String], lang: &str, width: usize) -> Vec<MdLine> {
+    let width = width.max(4);
+    let border = Style::DEFAULT.fg(Color::Ansi(8));
+    let code = Style::DEFAULT.fg(Color::Ansi(14)).bg(Color::Ansi(0));
     let mut result = Vec::new();
-    let inner = width.saturating_sub(4).max(8);
 
-    // Language label with a top border.
+    // Top border with a language label: ╭─ rust ─────╮
     let label = if lang.is_empty() { "code" } else { lang };
-    let top = format!(" ╭─ {} ", label);
+    let mut top = format!("╭─ {} ", label);
+    let top_w = str_width(&top);
+    if top_w + 1 < width {
+        top.push_str(&"─".repeat(width - top_w - 1));
+        top.push('╮');
+    } else {
+        top = truncate_width(&top, width);
+    }
     result.push(MdLine {
-        spans: vec![MdSpan::new(
-            truncate_chars(&top, inner),
-            Style::DEFAULT.fg(Color::Ansi(8)).mods(Modifiers::ITALIC),
-        )],
+        spans: vec![MdSpan::new(top, border)],
     });
 
-    // Code lines with a background tint.
+    // Code lines: │ padded code │ with a background tint.
+    let inner = width - 2; // between the two vertical borders
+    let available = inner.saturating_sub(2); // one space of padding each side
     for line in lines {
-        let display = if char_width_of(line) > inner {
-            format!("{}…", truncate_chars(line, inner.saturating_sub(1)))
-        } else {
-            line.clone()
-        };
-        let body = format!(" │ {}", display);
+        let display = truncate_width(line, available);
+        let pad = available.saturating_sub(str_width(&display));
+        let body = format!(" {}{} ", display, " ".repeat(pad));
         result.push(MdLine {
-            spans: vec![MdSpan::new(
-                truncate_chars(&body, inner + 1),
-                Style::DEFAULT.fg(Color::Ansi(11)).bg(Color::Ansi(0)),
-            )],
+            spans: vec![
+                MdSpan::new("│", border),
+                MdSpan::new(body, code),
+                MdSpan::new("│", border),
+            ],
         });
     }
 
     // Bottom border.
+    let bottom = format!("╰{}╯", "─".repeat(width - 2));
     result.push(MdLine {
-        spans: vec![MdSpan::new(
-            " ╰─",
-            Style::DEFAULT.fg(Color::Ansi(8)).mods(Modifiers::ITALIC),
-        )],
+        spans: vec![MdSpan::new(bottom, border)],
     });
 
     result
-}
-
-fn char_width_of(s: &str) -> usize {
-    str_width(s)
 }
 
 #[cfg(test)]
@@ -576,8 +684,9 @@ mod tests {
         let lines = render_markdown("# Big\n## Sub\n### Small", 40, Color::Ansi(10));
         assert!(flat(&lines).contains("Big"));
         assert!(lines[0].spans[0].style.mods.contains(Modifiers::UNDERLINE));
-        assert!(lines[1].spans[0].style.mods.contains(Modifiers::UNDERLINE));
-        assert!(!lines[2].spans[0].style.mods.contains(Modifiers::UNDERLINE));
+        assert!(!lines[1].spans[0].style.mods.contains(Modifiers::UNDERLINE));
+        assert!(lines[1].spans[0].style.mods.contains(Modifiers::BOLD));
+        assert!(lines[2].spans[0].style.mods.contains(Modifiers::BOLD));
     }
 
     #[test]
@@ -639,7 +748,8 @@ mod tests {
         let lines = render_markdown("> quoted\n---", 80, Color::Ansi(10));
         assert!(flat(&lines).contains("▌"));
         assert!(flat(&lines).contains("quoted"));
-        assert!(flat(&lines).contains("━"));
+        assert!(flat(&lines).contains("◦"));
+        assert!(flat(&lines).contains("─"));
     }
 
     #[test]
@@ -660,6 +770,38 @@ mod tests {
         let all = flat(&lines);
         assert!(all.contains("one"));
         assert!(all.contains("ten"));
+    }
+
+    #[test]
+    fn wraps_on_word_boundaries() {
+        let lines = render_markdown("alpha beta gamma delta", 12, Color::Ansi(10));
+        let texts: Vec<String> = lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.text.as_str()).collect())
+            .collect();
+        assert!(texts.iter().any(|t| t == "alpha beta"));
+        assert!(texts.iter().any(|t| t == "gamma delta"));
+    }
+
+    #[test]
+    fn long_headings_wrap_with_a_hanging_indent() {
+        let lines = render_markdown("# alpha beta gamma delta", 8, Color::Ansi(10));
+        assert!(lines.len() > 1);
+        assert!(lines[0].spans[0].text.starts_with('▌'));
+        // Continuation lines are indented under the heading text.
+        assert_eq!(lines[1].spans[0].text, "  ");
+        for line in &lines {
+            assert!(line.width() <= 8, "heading line too wide: {line:?}");
+        }
+    }
+
+    #[test]
+    fn blockquote_bar_repeats_on_wrapped_lines() {
+        let lines = render_markdown("> one two three four five", 12, Color::Ansi(10));
+        assert!(lines.len() > 1);
+        for line in lines.iter().filter(|l| !l.is_empty()) {
+            assert_eq!(line.spans[0].text, "▌ ");
+        }
     }
 
     #[test]
